@@ -51,10 +51,15 @@ class TXFlowgraph(gr.top_block):
 
         dev_args = _soapy_driver_args()
         self._sink = soapy.sink(dev_args, "fc32", 1, "", "", [""], [""])
-        self._sink.set_sample_rate(0, TX_SAMPLE_RATE)
+        if self._sink.get_sample_rate(0) != TX_SAMPLE_RATE:
+            self._sink.set_sample_rate(0, TX_SAMPLE_RATE)
         self._sink.set_frequency(0, TX_DEFAULT_FREQ_HZ)
-        self._sink.set_bandwidth(0, TX_BANDWIDTH)
-        self._sink.set_gain(0, 89.75 - TX_DEFAULT_ATTN_DB)
+        if self._sink.get_bandwidth(0) != TX_BANDWIDTH:
+            self._sink.set_bandwidth(0, TX_BANDWIDTH)
+        gain_range = self._sink.get_gain_range(0)
+        self._gain_min = gain_range.minimum()
+        self._gain_max = gain_range.maximum()
+        self._sink.set_gain(0, self._attn_to_gain(TX_DEFAULT_ATTN_DB))
 
         self._source_block = None
         self._mode: str | None = None
@@ -138,8 +143,11 @@ class TXFlowgraph(gr.top_block):
     def set_attn(self, attn_db: float) -> None:
         """Set TX attenuation (0 = max power ≈ 0 dBm, 89 = min power)."""
         attn_db = max(0.0, min(89.75, attn_db))
-        self._sink.set_gain(0, 89.75 - attn_db)
+        self._sink.set_gain(0, self._attn_to_gain(attn_db))
         self._attn_db = attn_db
+
+    def _attn_to_gain(self, attn_db: float) -> float:
+        return max(self._gain_min, self._gain_max - attn_db)
 
     # -- status -------------------------------------------------------------
 

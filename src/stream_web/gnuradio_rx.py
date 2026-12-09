@@ -158,6 +158,13 @@ class SDRFlowgraph(gr.top_block):
         else:
             self._source.set_gain_mode(0, True)
 
+        if config.SDR_TYPE == "bladerf":
+            import SoapySDR
+
+            SoapySDR.Device(dev_args).setBandwidth(
+                SoapySDR.SOAPY_SDR_TX, 0, config.RF_BANDWIDTH
+            )
+
         self._sink = _BufferSink(state)
         self.connect(self._source, self._sink)
         self._state = state
