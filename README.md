@@ -87,7 +87,7 @@ dependencies and their build steps.
 | SDR | Device library | SoapySDR module | Notes |
 |-----|---------------|-----------------|-------|
 | PlutoSDR | libiio (>= 0.23), libad9361-iio | [SoapyPlutoSDR](https://github.com/pothosware/SoapyPlutoSDR) (build from source) | `apt install` on Linux; build both libs from source on macOS |
-| bladeRF 2.0 | libbladerf | [SoapyBladeRF](https://github.com/pothosware/SoapyBladeRF) (build from source) | bladeRF firmware >= 2.6.0 required for FPGA v0.16.0 |
+| bladeRF 2.0 | libbladerf | [SoapyBladeRF](https://github.com/pothosware/SoapyBladeRF) (`soapysdr-module-bladerf` or build from source) | libbladeRF, FPGA and FX3 firmware versions must match — see [bladeRF FPGA / libbladeRF version mismatch](#bladerf-fpga--libbladerf-version-mismatch) |
 
 ---
 
@@ -198,8 +198,12 @@ docker run --init --restart unless-stopped -d -p 8050:8050 \
   sdr-docker
 ```
 
-> The container's entrypoint automatically loads the bladeRF FPGA bitstream
-> before starting the app — no manual `bladeRF-cli` step needed.
+> The image builds libbladeRF 2.6.0 (Nuand release 2025.10) and bundles FPGA
+> v0.16.0, so the bladeRF needs **FX3 firmware >= 2.6.0** — see
+> [bladeRF FPGA / libbladeRF version mismatch](#bladerf-fpga--libbladerf-version-mismatch).
+> The entrypoint loads the FPGA whenever the bladeRF has no FPGA or a
+> different version loaded — no manual `bladeRF-cli` step needed. Override with
+> `--build-arg BLADERF_FPGA_VERSION=… --build-arg BLADERF_FPGA_SHA256=…`.
 
 > **Why `--restart unless-stopped`?**  See
 > [Connection recovery](#connection-recovery-auto-restart) below.
@@ -320,8 +324,9 @@ cmake .. -DCMAKE_INSTALL_PREFIX=/opt/homebrew
 make -j$(sysctl -n hw.ncpu) && make install
 cd ../.. && rm -rf SoapyBladeRF
 
-# Flash FPGA to auto-load (one-time — persists across power cycles)
-wget https://www.nuand.com/fpga/hostedxA4-latest.rbf -O /tmp/hostedxA4.rbf
+# Flash FPGA to auto-load (one-time — persists across power cycles).
+# Pick the FPGA that matches your libbladeRF (see troubleshooting below).
+wget https://www.nuand.com/fpga/v0.14.0/hostedxA4.rbf -O /tmp/hostedxA4.rbf
 bladeRF-cli -L /tmp/hostedxA4.rbf
 
 # Verify:
@@ -453,10 +458,12 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 Unplug and re-plug the bladeRF after applying.
 
 **FPGA bitstream** — the bladeRF 2.0 needs an FPGA image loaded at each
-power-on.  Flash it to auto-load so this is handled permanently:
+power-on.  Flash it to auto-load so this is handled permanently.  Use the
+FPGA that matches your libbladeRF — v0.14.0 for Ubuntu 22.04's libbladeRF
+2.4.x (see [bladeRF FPGA / libbladeRF version mismatch](#bladerf-fpga--libbladerf-version-mismatch)):
 
 ```shell
-wget https://www.nuand.com/fpga/hostedxA4-latest.rbf -O /tmp/hostedxA4.rbf
+wget https://www.nuand.com/fpga/v0.14.0/hostedxA4.rbf -O /tmp/hostedxA4.rbf
 bladeRF-cli -L /tmp/hostedxA4.rbf
 ```
 
@@ -916,7 +923,7 @@ connection attempt and leave the bladeRF in a bad state that requires a
 **Recommended fix** — flash once so it auto-loads permanently:
 
 ```shell
-wget https://www.nuand.com/fpga/hostedxA4-latest.rbf -O /tmp/hostedxA4.rbf
+wget https://www.nuand.com/fpga/v0.14.0/hostedxA4.rbf -O /tmp/hostedxA4.rbf
 bladeRF-cli -L /tmp/hostedxA4.rbf
 ```
 
@@ -926,24 +933,38 @@ If you only need to load for the current session (lowercase `-l`):
 bladeRF-cli -l /tmp/hostedxA4.rbf
 ```
 
-### bladeRF firmware version
+### bladeRF FPGA / libbladeRF version mismatch
 
-FPGA v0.16.0 requires firmware **>= 2.6.0**.  If you see errors like
-`FPGA v0.16.0 requires firmware v2.6.0+`, update the firmware:
+libbladeRF, the FPGA bitstream and the FX3 firmware must come from matching
+releases.  Check all three with `bladeRF-cli -e version`.
+
+| libbladeRF | FPGA | FX3 firmware | Notes |
+|---|---|---|---|
+| 2.6.0 (Docker image) | v0.16.0 | >= 2.6.0 | Release 2025.10. Use this. |
+| 2.4.x (Ubuntu 22.04), 2.5.0 (Ubuntu 24.04) | v0.14.0 / v0.15.3 | 2.4.0 | RX works, but TX runs ~0.15–0.2% slow relative to RX, which corrupts transmitted packets |
+
+Mismatches seen on a bladeRF 2.0 micro xA4:
+
+- **Old libbladeRF + FPGA v0.16.0:** only ~25% of RX samples arrive, constant
+  `0sO0sO…` overflow markers, and `FPGA version (v0.16.0) is newer than
+  entries in libbladeRF's compatibility table`.
+- **libbladeRF 2.6.0 + firmware 2.4.0:** `Using legacy message size` warning;
+  with FPGA v0.14/v0.15 RX and TX streaming are broken, and FPGA v0.16.0 is
+  refused (`requires firmware v2.6.0 or later`).
+- **Firmware 2.6.0 + FPGA v0.14.0:** refused (`Firmware v2.6.0 requires FPGA
+  v0.16.0 or later`).
+
+To update the FX3 firmware to 2.6.0 (persists in flash; firmware 2.4.0 can be
+flashed back the same way):
 
 ```shell
-# Download latest firmware:
-wget https://www.nuand.com/fx3/bladeRF_fw_latest.img -O /tmp/bladeRF_fw.img
-
-# Flash it:
-bladeRF-cli -f /tmp/bladeRF_fw.img
+wget https://www.nuand.com/fx3/bladeRF_fw_v2.6.0.img
+wget https://www.nuand.com/fx3/bladeRF_fw_v2.6.0.img.sha256sum
+sha256sum -c bladeRF_fw_v2.6.0.img.sha256sum
+bladeRF-cli -f bladeRF_fw_v2.6.0.img
 
 # IMPORTANT: power-cycle the bladeRF (unplug & re-plug) after flashing.
-# Then reload the FPGA:
-bladeRF-cli -l /tmp/hostedxA4.rbf
 ```
-
-Check versions with `bladeRF-cli -e version`.
 
 ### bladeRF streaming instability on macOS / Apple Silicon
 

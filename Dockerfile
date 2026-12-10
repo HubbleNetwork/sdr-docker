@@ -31,9 +31,19 @@ RUN ARCH=$(dpkg --print-architecture) && \
 # Install SoapySDR + bladeRF + PlutoSDR SoapySDR modules
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        libsoapysdr-dev python3-soapysdr soapysdr-tools \
-        libbladerf-dev libbladerf2 bladerf && \
+        libsoapysdr-dev python3-soapysdr soapysdr-tools libbladerf2 \
+        build-essential pkg-config libusb-1.0-0-dev libedit-dev libncurses-dev \
+        libcurl4-openssl-dev && \
     rm -rf /var/lib/apt/lists/*
+
+ARG BLADERF_RELEASE=2025.10
+RUN git clone --depth 1 --branch "${BLADERF_RELEASE}" --recurse-submodules --shallow-submodules \
+        https://github.com/Nuand/bladeRF.git /tmp/bladeRF && \
+    cmake -S /tmp/bladeRF/host -B /tmp/bladeRF/build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr/local -DINSTALL_UDEV_RULES=OFF -DBUILD_DOCUMENTATION=OFF && \
+    cmake --build /tmp/bladeRF/build -j"$(nproc)" && cmake --install /tmp/bladeRF/build && \
+    rm -rf /tmp/bladeRF
+ENV LD_LIBRARY_PATH=/usr/local/lib
 
 # Build SoapyPlutoSDR module from source (PlutoSDR via gr-soapy)
 # No ldconfig here: SoapySDR dlopen()s these modules by absolute path, so they
@@ -56,16 +66,13 @@ RUN git init -q /tmp/SoapyPlutoSDR && cd /tmp/SoapyPlutoSDR && \
     cmake .. && make -j"$(nproc)" && make install && \
     cd / && rm -rf /tmp/SoapyPlutoSDR
 
-# Build SoapyBladeRF module from source (bladeRF via gr-soapy)
-RUN git clone --depth 1 https://github.com/pothosware/SoapyBladeRF.git /tmp/SoapyBladeRF && \
-    cd /tmp/SoapyBladeRF && mkdir build && cd build && \
-    cmake .. && make -j"$(nproc)" && make install && \
-    cd / && rm -rf /tmp/SoapyBladeRF
-
-# Pre-download bladeRF FPGA image so the entrypoint can load it at runtime
-RUN mkdir -p /opt/bladerf && \
-    wget -q https://www.nuand.com/fpga/hostedxA4-latest.rbf \
-         -O /opt/bladerf/hostedxA4.rbf
+ARG BLADERF_FPGA_VERSION=0.16.0
+ARG BLADERF_FPGA_SHA256=c0d1ed6a38900629ec7983ddd27b2d438ca7a7d2b897d37364ff0c2511210ace
+ENV BLADERF_FPGA_VERSION=${BLADERF_FPGA_VERSION}
+RUN mkdir -p /usr/share/Nuand/bladeRF && \
+    wget -q "https://www.nuand.com/fpga/v${BLADERF_FPGA_VERSION}/hostedxA4.rbf" \
+         -O /usr/share/Nuand/bladeRF/hostedxA4.rbf && \
+    echo "${BLADERF_FPGA_SHA256}  /usr/share/Nuand/bladeRF/hostedxA4.rbf" | sha256sum -c -
 
 # Without these lines the GNU Radio vmcircbuf backend fails to initialise
 RUN mkdir -p /root/.gnuradio/prefs && \
